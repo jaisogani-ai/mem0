@@ -3,7 +3,7 @@ import re
 import threading
 import weakref
 from contextlib import nullcontext
-from typing import Optional
+from typing import Optional, Union
 
 import grpc
 from qdrant_client import QdrantClient, models
@@ -279,7 +279,7 @@ class Qdrant(VectorStoreBase):
             for v in range_kwargs.values()
         )
 
-    def _build_field_condition(self, key: str, value) -> Optional[FieldCondition]:
+        def _build_field_condition(self, key: str, value) -> Optional[Union[FieldCondition, Filter]]:
         """
         Build a single FieldCondition from a key-value filter pair.
 
@@ -291,8 +291,10 @@ class Qdrant(VectorStoreBase):
             value: A scalar for simple equality, or a dict with one operator key.
 
         Returns:
-            Optional[FieldCondition]: The Qdrant field condition, or None if the
-            value is the wildcard '*' (match any / field exists — skip filter).
+                           Optional[Union[FieldCondition, Filter]]: The Qdrant field condition,
+               or None if the value is the wildcard '*' (match any / field exists —
+               skip filter). The `ne` operator returns a nested Filter instead of a
+               FieldCondition (see below).
         """
         if not isinstance(value, dict):
             if value == "*":
@@ -328,7 +330,11 @@ class Qdrant(VectorStoreBase):
         elif "eq" in value:
             return FieldCondition(key=key, match=MatchValue(value=value["eq"]))
         elif "ne" in value:
-            return FieldCondition(key=key, match=MatchExcept(**{"except": [value["ne"]]}))
+                          # MatchExcept only accepts str/int/float lists, so a boolean
+              # operand raises a Pydantic ValidationError (#8017). Express
+              # `ne` as must_not over MatchValue instead: it accepts booleans,
+              # and points missing the key still match (ChromaDB parity).
+              return Filter(must_not=[FieldCondition(key=key, match=MatchValue(value=value["ne"])))])
         elif "in" in value:
             return FieldCondition(key=key, match=MatchAny(any=value["in"]))
         elif "nin" in value:
