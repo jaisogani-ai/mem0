@@ -137,7 +137,18 @@ def _with_sslmode(connection_string: str, sslmode: str) -> str:
     return f"{connection_string} sslmode={sslmode}"
 
 
-class OutputData(BaseModel):
+def _as_float_vector(vector) -> list:
+    """Coerce vector coordinates to float.
+
+    psycopg adapts a ``list[int]`` as PostgreSQL ``integer[]``, which has no
+    cast to the ``vector`` column type (``DatatypeMismatch``). Coercing to
+    ``float`` makes psycopg bind ``double precision[]``, which casts to
+    ``vector`` — the same behaviour Qdrant already has for int coordinates.
+    """
+    return [float(x) for x in vector]
+
+    
+    class OutputData(BaseModel):
     id: Optional[str]
     score: Optional[float]
     payload: Optional[dict]
@@ -313,7 +324,7 @@ class PGVector(VectorStoreBase):
         logger.info(f"Inserting {len(vectors)} vectors into collection {self.collection_name}")
         json_payloads = [json.dumps(payload) for payload in payloads]
 
-        data = [(id, vector, payload) for id, vector, payload in zip(ids, vectors, json_payloads)]
+        data = [(id, _as_float_vector(vector), payload) for id, vector, payload in zip(ids, vectors, json_payloads)]
         if PSYCOPG_VERSION == 3:
             with self._get_cursor(commit=True) as cur:
                 cur.executemany(
@@ -360,7 +371,7 @@ class PGVector(VectorStoreBase):
                 ORDER BY distance
                 LIMIT %s
                 """).format(self._col(), filter_clause),
-                (vectors, *filter_params, top_k),
+                (_as_float_vector(vectors), *filter_params, top_k),
             )
 
             results = cur.fetchall()
@@ -434,7 +445,7 @@ class PGVector(VectorStoreBase):
             if vector is not None:
                cur.execute(
                     sql.SQL("UPDATE {} SET vector = %s WHERE id = %s").format(self._col()),
-                    (vector, vector_id),
+                    (_as_float_vector(vector), vector_id),
                 )
             if payload is not None:
                 # Handle JSON serialization based on psycopg version
