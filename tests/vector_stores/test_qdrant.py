@@ -621,10 +621,30 @@ class TestQdrantEnhancedFilters(unittest.TestCase):
         self.assertEqual(cond.match.value, "programming")
 
     def test_ne_operator(self):
-        """{\"ne\": v} maps to MatchExcept with a single-element list."""
+        """{"ne": v} maps to a nested Filter (must_not + MatchValue)."""
         cond = self.qdrant._build_field_condition("category", {"ne": "spam"})
-        self.assertIsInstance(cond.match, MatchExcept)
-        self.assertIn("spam", getattr(cond.match, "except_", None) or getattr(cond.match, "except"))
+        self.assertIsInstance(cond, Filter)
+        self.assertEqual(len(cond.must_not), 1)
+        self.assertIsInstance(cond.must_not[0].match, MatchValue)
+        self.assertEqual(cond.must_not[0].match.value, "spam")
+
+    def test_ne_boolean_does_not_raise(self):
+        """#8017: {"ne": False} must not raise — MatchExcept rejects booleans.
+
+        `ne` is expressed as a nested Filter (must_not + MatchValue) so
+        boolean operands build cleanly and points missing the key still
+        match, like ChromaDB.
+        """
+        for operand in (False, True):
+            cond = self.qdrant._build_field_condition("stage", {"ne": operand})
+            self.assertIsInstance(cond, Filter)
+            self.assertEqual(len(cond.must_not), 1)
+            inner = cond.must_not[0]
+            self.assertIsInstance(inner, FieldCondition)
+            self.assertEqual(inner.key, "stage")
+            self.assertIsInstance(inner.match, MatchValue)
+            self.assertEqual(inner.match.value, operand)
+            self.assertIs(inner.match.value, operand)
 
     def test_in_operator(self):
         """{\"in\": [...]} maps to MatchAny."""
@@ -707,7 +727,56 @@ class TestQdrantEnhancedFilters(unittest.TestCase):
     def test_create_filter_ne(self):
         result = self.qdrant._create_filter({"category": {"ne": "spam"}})
         self.assertIsInstance(result, Filter)
-        self.assertIsInstance(result.must[0].match, MatchExcept)
+        nested = result.must[0]
+        self.assertIsInstance(nested, Filter)
+        self.assertIsInstance(nested.must_not[0].match, MatchValue)
+        self.assertEqual(nested.must_not[0].match.value, "spam")
+
+    def test_create_filter_ne_boolean(self):
+        """#8017: {"ne": False} builds a must_not/MatchValue nested Filter."""
+        result = self.qdrant._create_filter({"stage": {"ne": False}})
+        self.assertIsInstance(result, Filter)
+        self.assertEqual(len(result.must), 1)
+        nested = result.must[0]
+        self.assertIsInstance(nested, Filter)
+        self.assertEqual(len(nested.must_not), 1)
+        inner = nested.must_not[0]
+        self.assertIsInstance(inner, FieldCondition)
+        self.assertEqual(inner.key, "stage")
+        self.assertIsInstance(inner.match, MatchValue)
+        self.assertIs(inner.match.value, False)
+
+    def test_list_ne_boolean_and_missing_key_on_local_qdrant(self):
+        """#8017 end-to-end: boolean `ne` and `ne` on a missing key match."""
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Qdrant(
+                collection_name=f"c_{uuid.uuid4().hex[:8]}",
+                embedding_model_dims=4,
+                path=tmp,
+            )
+            store.insert(
+                vectors=[[1.0, 0.0, 0.0, 0.0]],
+                payloads=[{"stage": 0}],
+                ids=[str(uuid.uuid4())],
+            )
+            self.assertEqual(len(store.list(filters={"stage": {"ne": False}})[0]), 1)
+            self.assertEqual(len(store.list(filters={"stage": {"ne": True}})[0]), 1)
+            self.assertEqual(len(store.list(filters={"stage": {"ne": 0}})[0]), 0)
+
+        # Missing-key case, isolated like the issue repro: a point with no
+        # `stage` field must match `{"stage": {"ne": 1}}` (ChromaDB: 1).
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Qdrant(
+                collection_name=f"c_{uuid.uuid4().hex[:8]}",
+                embedding_model_dims=4,
+                path=tmp,
+            )
+            store.insert(
+                vectors=[[0.0, 1.0, 0.0, 0.0]],
+                payloads=[{"other": 1}],
+                ids=[str(uuid.uuid4())],
+            )
+            self.assertEqual(len(store.list(filters={"stage": {"ne": 1}})[0]), 1)
 
     def test_create_filter_in(self):
         result = self.qdrant._create_filter({"category": {"in": ["prog", "data"]}})
@@ -973,7 +1042,8 @@ class TestQdrantEnhancedFilters(unittest.TestCase):
     def test_ne_alone_does_not_trigger_mixed_error(self):
         """ne as sole operator should NOT trigger mixed-operator error (regression guard)."""
         cond = self.qdrant._build_field_condition("status", {"ne": "deleted"})
-        self.assertIsInstance(cond.match, MatchExcept)
+        self.assertIsInstance(cond, Filter)
+        self.assertIsInstance(cond.must_not[0].match, MatchValue)
 
     def test_eq_with_literal_star(self):
         """eq operator with literal '*' should match the string '*', not wildcard."""
