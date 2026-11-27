@@ -165,6 +165,51 @@ def test_insert_handles_missing_created_at(valkey_db, mock_valkey_client):
     assert "created_at" in kwargs["mapping"]  # Should be added automatically
 
 
+def test_insert_stores_updated_at(valkey_db, mock_valkey_client):
+    """Regression test for #7999: insert() must store updated_at.
+
+    Memory sets updated_at == created_at on the payload when a memory is
+    created, so a new memory must return updated_at == created_at from
+    get()/get_all()/search() instead of None. Before the fix insert() never
+    wrote the field, so every new memory came back with updated_at=None.
+    """
+    created_at = datetime.now(pytz.timezone("UTC")).isoformat()
+    vectors = [np.random.rand(1536).tolist()]
+    payloads = [
+        {
+            "hash": "test_hash",
+            "data": "test_data",
+            "user_id": "test_user",
+            "created_at": created_at,
+            "updated_at": created_at,
+        }
+    ]
+    ids = ["test_id"]
+
+    valkey_db.insert(vectors=vectors, payloads=payloads, ids=ids)
+
+    mock_valkey_client.hset.assert_called_once()
+    _, kwargs = mock_valkey_client.hset.call_args
+    mapping = kwargs["mapping"]
+    assert "updated_at" in mapping
+    assert mapping["updated_at"] == int(datetime.fromisoformat(created_at).timestamp())
+    assert mapping["updated_at"] == mapping["created_at"]
+
+
+def test_insert_without_updated_at_skips_field(valkey_db, mock_valkey_client):
+    """insert() with no updated_at in the payload must not crash and must not
+    write the field (mirrors update() behaviour for None timestamps)."""
+    vectors = [np.random.rand(1536).tolist()]
+    payloads = [{"hash": "test_hash", "data": "test_data", "updated_at": None}]
+    ids = ["test_id"]
+
+    valkey_db.insert(vectors=vectors, payloads=payloads, ids=ids)
+
+    mock_valkey_client.hset.assert_called_once()
+    _, kwargs = mock_valkey_client.hset.call_args
+    assert "updated_at" not in kwargs["mapping"]
+
+
 def test_insert_and_update_with_none_timestamps(valkey_db, mock_valkey_client):
     """Regression: a None timestamp must not crash insert() or update().
 
