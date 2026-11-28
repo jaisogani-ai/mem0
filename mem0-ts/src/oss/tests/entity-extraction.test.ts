@@ -43,3 +43,74 @@ describe("extractEntities", () => {
     }
   });
 });
+
+describe("extractEntities substring filter (regression for #8054)", () => {
+  // Deterministic generator from #8054: many distinct names and noun phrases.
+  const syllables = [
+    "ka",
+    "lo",
+    "mer",
+    "vin",
+    "tas",
+    "ro",
+    "bel",
+    "dun",
+    "shi",
+    "pra",
+    "gor",
+    "ul",
+    "zen",
+    "ta",
+    "fi",
+  ];
+
+  function makeText(chars: number): string {
+    let seed = 7;
+    const rnd = (n: number) => (
+      (seed = (seed * 1103515245 + 12345) % 2147483648),
+      seed % n
+    );
+    const word = () =>
+      Array.from(
+        { length: 2 + rnd(2) },
+        () => syllables[rnd(syllables.length)],
+      ).join("");
+    const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
+
+    let s = "";
+    while (s.length < chars)
+      s += `${cap(word())} ${cap(word())} reviewed the ${word()} ${word()} report for the ${cap(word())} ${cap(word())} project. `;
+    return s.slice(0, chars);
+  }
+
+  it("builds one RegExp per entity instead of one per pair", () => {
+    const query = makeText(25_000);
+
+    // Count RegExp constructions during the call: the pre-fix filter built
+    // one per entity pair (~1.7M on this input); the fix builds one per
+    // entity (~1.5k). The bound is deliberately loose — it only has to be
+    // far below the per-pair count, so it is stable across machines.
+    const OriginalRegExp = globalThis.RegExp;
+    let constructions = 0;
+    class CountingRegExp extends OriginalRegExp {
+      constructor(pattern: string | RegExp, flags?: string) {
+        super(pattern, flags);
+        constructions += 1;
+      }
+    }
+
+    let entities: ReturnType<typeofextractEntities>;
+    try {
+      (globalThis as unknown as { RegExp: typeof RegExp }).RegExp =
+        CountingRegExp as unknown as typeof RegExp;
+      entities = extractEntities(query);
+    } finally {
+      (globalThis as unknown as { RegExp: typeof RegExp }).RegExp =
+        OriginalRegExp;
+    }
+
+    expect(constructions).toBeLessThan(100_000);
+    // Same output as the pre-fix code on this input (1,348 entities).
+    expect(entities.length).toBe(1348);
+  });
+});
