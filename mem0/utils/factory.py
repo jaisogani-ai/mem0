@@ -171,6 +171,8 @@ class EmbedderFactory:
         class_type = cls.provider_to_class.get(provider_name)
         if class_type:
             embedder_instance = load_class(class_type)
+            if config is None:
+                config = {}
             base_config = BaseEmbedderConfig(**config)
             return embedder_instance(base_config)
         else:
