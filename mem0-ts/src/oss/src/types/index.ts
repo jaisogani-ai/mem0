@@ -195,6 +195,8 @@ export const MemoryConfigSchema = z.object({
       baseURL: z.string().optional(),
       embeddingDims: z.number().optional(),
       url: z.string().optional(),
+        // HuggingFace TEI / OpenAI-compatible inference endpoint base URL.
+        huggingfaceBaseUrl: z.string().optional(),
       vertexCredentialsJson: z.string().optional(),
       googleServiceAccountJson: z
         .union([z.string(), z.record(z.string(), z.any())])
