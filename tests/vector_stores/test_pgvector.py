@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from mem0.vector_stores.pgvector import (
     PGVector,
+    _as_float_vector,
     _build_filter_conditions,
     _with_sslmode,
 )
@@ -2371,6 +2372,121 @@ class TestPGVector(unittest.TestCase):
     def tearDown(self):
         """Clean up after each test."""
         pass
+
+    @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
+    @patch('mem0.vector_stores.pgvector.ConnectionPool')
+    @patch.object(PGVector, '_get_cursor')
+    def test_insert_coerces_int_vectors_to_float_psycopg3(self, mock_get_cursor, mock_connection_pool):
+        """Regression test for issue #8061.
+
+        Integer vector coordinates ([1, 0, 0, 0]) must be coerced to float
+        before binding, otherwise psycopg adapts them as integer[] and
+        PostgreSQL raises DatatypeMismatch (column "vector" is of type
+        vector but expression is of type integer[]). Qdrant accepts ints.
+        """
+        mock_connection_pool.return_value = self.mock_pool_psycopg
+        mock_get_cursor.return_value.__enter__.return_value = self.mock_cursor
+        mock_get_cursor.return_value.__exit__.return_value = None
+        self.mock_cursor.fetchall.return_value = []  # No existing collections
+
+        pgvector = PGVector(
+            dbname="test_db",
+            collection_name="test_collection",
+            embedding_model_dims=4,
+            user="test_user",
+            password="test_pass",
+            host="localhost",
+            port=5432,
+            diskann=False,
+            hnsw=False,
+            minconn=1,
+            maxconn=4,
+        )
+
+        int_vectors = [[1, 0, 0, 0], [0, 1, 0, 0]]
+        pgvector.insert(int_vectors, self.test_payloads, self.test_ids)
+
+        data_arg = self.mock_cursor.executemany.call_args[0][1]
+        self.assertEqual(data_arg[0][1], [1.0, 0.0, 0.0, 0.0])
+        self.assertEqual(data_arg[1][1], [0.0, 1.0, 0.0, 0.0])
+        for row in data_arg:
+            self.assertTrue(all(isinstance(x, float) for x in row[1]))
+
+    def test_as_float_vector(self):
+        """_as_float_vector coerces ints to floats and leaves floats unchanged."""
+        self.assertEqual(_as_float_vector([1, 0, 0.5]), [1.0, 0.0, 0.5])
+        self.assertTrue(all(isinstance(x, float) for x in _as_float_vector([1, 0, 0.5])))
+        self.assertEqual(_as_float_vector([0.1, 0.2]), [0.1, 0.2])
+
+    @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
+    @patch('mem0.vector_stores.pgvector.ConnectionPool')
+    @patch.object(PGVector, '_get_cursor')
+    def test_search_coerces_int_query_vector_to_float_psycopg3(self, mock_get_cursor, mock_connection_pool):
+        """Regression test for issue #8061: search binds the query vector too."""
+        mock_pool = MagicMock()
+        mock_connection_pool.return_value = mock_pool
+        mock_get_cursor.return_value.__enter__.return_value = self.mock_cursor
+        mock_get_cursor.return_value.__exit__.return_value = None
+        self.mock_cursor.fetchall.return_value = [
+            (self.test_ids[0], 0.1, {"key": "value1"}),
+        ]
+
+        pgvector = PGVector(
+            dbname="test_db",
+            collection_name="test_collection",
+            embedding_model_dims=4,
+            user="test_user",
+            password="test_pass",
+            host="localhost",
+            port=5432,
+            diskann=False,
+            hnsw=False,
+            minconn=1,
+            maxconn=4,
+        )
+
+        pgvector.search("test query", [1, 0, 0, 0], top_k=2)
+
+        search_calls = [call for call in self.mock_cursor.execute.call_args_list
+                        if "SELECT id, vector <=" in str(call)]
+        self.assertTrue(len(search_calls) > 0)
+        bound_vector = search_calls[0].args[1][0]
+        self.assertEqual(bound_vector, [1.0, 0.0, 0.0, 0.0])
+        self.assertTrue(all(isinstance(x, float) for x in bound_vector))
+
+    @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
+    @patch('mem0.vector_stores.pgvector.ConnectionPool')
+    @patch.object(PGVector, '_get_cursor')
+    def test_update_coerces_int_vector_to_float_psycopg3(self, mock_get_cursor, mock_connection_pool):
+        """Regression test for issue #8061: update binds the vector too."""
+        mock_pool = MagicMock()
+        mock_connection_pool.return_value = mock_pool
+        mock_get_cursor.return_value.__enter__.return_value = self.mock_cursor
+        mock_get_cursor.return_value.__exit__.return_value = None
+        self.mock_cursor.fetchall.return_value = []  # No existing collections
+
+        pgvector = PGVector(
+            dbname="test_db",
+            collection_name="test_collection",
+            embedding_model_dims=4,
+            user="test_user",
+            password="test_pass",
+            host="localhost",
+            port=5432,
+            diskann=False,
+            hnsw=False,
+            minconn=1,
+            maxconn=4,
+        )
+
+        pgvector.update(self.test_ids[0], vector=[1, 0, 0, 0])
+
+        update_calls = [call for call in self.mock_cursor.execute.call_args_list
+                        if "SET vector" in str(call)]
+        self.assertTrue(len(update_calls) > 0)
+        bound_vector = update_calls[0].args[1][0]
+        self.assertEqual(bound_vector, [1.0, 0.0, 0.0, 0.0])
+        self.assertTrue(all(isinstance(x, float) for x in bound_vector))
 
 
 class TestBuildFilterConditions(unittest.TestCase):
