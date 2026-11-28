@@ -554,6 +554,26 @@ describe("ConfigManager", () => {
       });
     });
 
+    it("preserves huggingfaceBaseUrl through the merge (issue #8068)", () => {
+      const cfg = ConfigManager.mergeConfig({
+        embedder: {
+          provider: "huggingface",
+          config: {
+            huggingfaceBaseUrl: "http://localhost:3000/v1",
+          },
+        },
+        vectorStore: { provider: "memory", config: { collectionName: "test" } },
+        llm: { provider: "openai", config: { apiKey: "test-key" } },
+      });
+
+      // Regression: MemoryConfigSchema.parse strips undeclared keys, so the
+      // documented huggingfaceBaseUrl was dropped and new Memory(...) threw
+      // asking for the very option that had been set.
+      expect(cfg.embedder.config.huggingfaceBaseUrl).toBe(
+        "http://localhost:3000/v1",
+      );
+    });
+
     it("still lets normalized values win over the raw user config", () => {
       const cfg = ConfigManager.mergeConfig({
         embedder: {
@@ -879,6 +899,38 @@ describe("Memory – LM Studio end-to-end flow", () => {
         awsRegion: "us-east-1",
         awsAccessKeyId: "AKIAEXAMPLE",
         awsSecretAccessKey: "secret-example",
+      }),
+    );
+  });
+
+  it("passes huggingfaceBaseUrl to EmbedderFactory through the Memory stack (issue #8068)", async () => {
+    const mem = new MemoryClass({
+      embedder: {
+        provider: "huggingface",
+        config: {
+          huggingfaceBaseUrl: "http://localhost:3000/v1",
+        },
+      },
+      vectorStore: {
+        provider: "memory",
+        config: { collectionName: "test", dimension: 768 },
+      },
+      llm: {
+        provider: "openai",
+        config: { apiKey: "test-key" },
+      },
+      disableHistory: true,
+    });
+
+    await mem.getAll({ filters: { user_id: "u1" } });
+
+    // Regression: the documented huggingfaceBaseUrl was stripped by
+    // MemoryConfigSchema.parse, so the real HuggingFaceEmbedder threw
+    // "requires an inference endpoint" even though the option was set.
+    expect(mockEmbedderFactory.create).toHaveBeenCalledWith(
+      "huggingface",
+      expect.objectContaining({
+        huggingfaceBaseUrl: "http://localhost:3000/v1",
       }),
     );
   });
