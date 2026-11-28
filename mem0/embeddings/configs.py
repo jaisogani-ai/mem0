@@ -12,6 +12,9 @@ class EmbedderConfig(BaseModel):
 
     @field_validator("config")
     def validate_config(cls, v, values):
+        if v is None:
+            v = {}
+
         provider = values.data.get("provider")
         if provider in [
             "openai",
