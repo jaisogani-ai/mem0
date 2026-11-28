@@ -802,19 +802,26 @@ export function extractEntities(text: string): ExtractedEntity[] {
   }
   const bestEntities = Array.from(best.values());
 
-  // Remove entities that are token substrings of longer entities.
-  return bestEntities.filter(
-    (entity) =>
-      !bestEntities.some(
-        (other) =>
-          entity.text.toLowerCase() !== other.text.toLowerCase() &&
-          (typePriority[entity.type] ?? 99) >=
-            (typePriority[other.type] ?? 99) &&
-          new RegExp(
-            `(^|\\s)${entity.text.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`,
-          ).test(other.text.toLowerCase()),
-      ),
-  );
+    // Remove entities that are token substrings of longer entities.
+  // Lowercase each entity once and build one RegExp per entity instead of
+  // one per pair: the per-pair construction blocked the event loop for
+  // seconds on long queries (see #8054).
+  const lowered = bestEntities.map((e) => e.text.toLowerCase());
+
+  return bestEntities.filter((entity, i) => {
+    const needle = lowered[i];
+    const pattern = new RegExp(
+            `(^|\\s)${needle.replace(/[.*+?^${}()|[\\]]/g, "\\$&")}(\\s|$)`,
+    );
+    const priority = typePriority[entity.type] ?? 99;
+
+    return !bestEntities.some(
+      (other, j) =>
+        needle !== lowered[j] &&
+        priority >= (typePriority[other.type] ?? 99) &&
+        pattern.test(lowered[j]),
+    );
+  });
 }
 
 /**
