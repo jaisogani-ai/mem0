@@ -502,3 +502,87 @@ def test_openai_llm_preserves_proxies_from_base_config(mock_openai_client):
     llm = OpenAILLM(config)
     assert llm.config.http_client_proxies == "http://proxy.local:8080"
     assert isinstance(llm.config.http_client, httpx.Client)
+
+
+def _mock_chat_response(mock_openai_client, text="Hello!"):
+    mock_response = Mock()
+    mock_response.choices = [Mock(message=Mock(content=text))]
+    mock_openai_client.chat.completions.create.return_value = mock_response
+
+
+def test_openrouter_claude_system_message_marked_cacheable(mock_openai_client, monkeypatch):
+    """Claude routed via OpenRouter must get cache_control on the system content (#8071).
+
+    OpenRouter forwards cache_control to Anthropic, so the shared extraction
+    prompt is prompt-cached instead of billed in full on every add().
+    """
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-key")
+    config = OpenAIConfig(model="anthropic/claude-sonnet-4-6", api_key="test-key")
+    llm = OpenAILLM(config)
+
+    messages = [
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "Hi"},
+    ]
+    _mock_chat_response(mock_openai_client)
+    llm.generate_response(messages)
+
+    sent = mock_openai_client.chat.completions.create.call_args[1]["messages"]
+    assert sent[0] == {
+        "role": "system",
+        "content": [{"type": "text", "text": "You are a helpful assistant.", "cache_control": {"type": "ephemeral"}}],
+    }
+    assert sent[1] == {"role": "user", "content": "Hi"}
+    # The caller's list must not be mutated.
+    assert messages[0] == {"role": "system", "content": "You are a helpful assistant."}
+
+
+def test_openrouter_claude_via_models_list_marked_cacheable(mock_openai_client, monkeypatch):
+    """A fallback list headed by Claude counts as Claude routing (#8071)."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-key")
+    config = OpenAIConfig(models=["anthropic/claude-sonnet-4-6", "openai/gpt-4o"], api_key="test-key")
+    llm = OpenAILLM(config)
+
+    messages = [
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "Hi"},
+    ]
+    _mock_chat_response(mock_openai_client)
+    llm.generate_response(messages)
+
+    sent = mock_openai_client.chat.completions.create.call_args[1]["messages"]
+    assert sent[0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_openrouter_non_claude_messages_unchanged(mock_openai_client, monkeypatch):
+    """A non-Claude model via OpenRouter must not get cache_control parts (#8071)."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-key")
+    config = OpenAIConfig(model="openai/gpt-4o", api_key="test-key")
+    llm = OpenAILLM(config)
+
+    messages = [
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "Hi"},
+    ]
+    _mock_chat_response(mock_openai_client)
+    llm.generate_response(messages)
+
+    sent = mock_openai_client.chat.completions.create.call_args[1]["messages"]
+    assert sent == messages
+
+
+def test_openai_direct_system_message_unchanged(mock_openai_client, monkeypatch):
+    """Without OpenRouter, the system message is sent exactly as given (#8071)."""
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    config = OpenAIConfig(model="gpt-4.1-nano-2025-04-14", api_key="test-key")
+    llm = OpenAILLM(config)
+
+    messages = [
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "Hi"},
+    ]
+    _mock_chat_response(mock_openai_client)
+    llm.generate_response(messages)
+
+    sent = mock_openai_client.chat.completions.create.call_args[1]["messages"]
+    assert sent == messages
