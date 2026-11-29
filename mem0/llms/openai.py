@@ -11,6 +11,35 @@ from mem0.llms.base import LLMBase
 from mem0.memory.utils import extract_json
 
 
+def _with_cached_system_message(messages: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Return a copy of messages with cache_control on the system content.
+
+    The system content becomes a single text part carrying
+    ``cache_control: {"type": "ephemeral"}`` so Claude (via OpenRouter)
+    caches the shared prompt prefix. Messages without a string system
+    content, and non-system messages, pass through unchanged, and the
+    caller's list is never mutated.
+    """
+    updated = []
+    for message in messages:
+        if message.get("role") == "system" and isinstance(message.get("content"), str):
+            updated.append(
+                {
+                    "role": "system",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": message["content"],
+                            "cache_control": {"type": "ephemeral"},
+                        }
+                    ],
+                }
+            )
+        else:
+            updated.append(message)
+    return updated
+
+
 class OpenAILLM(LLMBase):
     def __init__(self, config: Optional[Union[BaseLlmConfig, OpenAIConfig, Dict]] = None):
         # Convert to OpenAIConfig if needed
@@ -125,7 +154,15 @@ class OpenAILLM(LLMBase):
                 openrouter_params["extra_headers"] = extra_headers
 
             params.update(**openrouter_params)
-        
+
+            # Claude via OpenRouter: mark the system prompt cacheable so the
+            # shared extraction prompt is prompt-cached (#8071). The routed
+            # model decides — a fallback list headed by Claude counts, anything
+            # else leaves messages untouched.
+            routed_model = self.config.models[0] if self.config.models else self.config.model
+            if routed_model and "claude" in routed_model.lower():
+                params["messages"] = _with_cached_system_message(messages)
+
         else:
             # Only send OpenAI-specific parameters when the user has explicitly
             # configured them. OpenAI-compatible backends (Gemini, Groq, vLLM, etc.)
