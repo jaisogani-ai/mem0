@@ -37,6 +37,15 @@ def extract_provider(model: str, explicit_provider: Optional[str] = None) -> str
     raise ValueError(f"Unknown provider in model: {model}")
 
 
+def _anthropic_system_param(system_message: str) -> List[Dict[str, Any]]:
+    """System prompt for Anthropic Converse calls, with a cache point.
+
+    The cachePoint after the system text lets Bedrock cache the shared
+    prompt prefix (e.g. the extraction prompt) across calls (#8071).
+    """
+    return [{"text": system_message}, {"cachePoint": {"type": "default"}}]
+
+
 class AWSBedrockLLM(LLMBase):
     """
     AWS Bedrock LLM integration for Mem0.
@@ -548,7 +557,7 @@ class AWSBedrockLLM(LLMBase):
 
         # Add system message if present (for Anthropic)
         if system_message:
-            converse_params["system"] = [{"text": system_message}]
+            converse_params["system"] = _anthropic_system_param(system_message)
 
         # Add tool config if present
         if tool_config:
@@ -574,7 +583,7 @@ class AWSBedrockLLM(LLMBase):
 
             # Add system message if present
             if system_message:
-                converse_params["system"] = [{"text": system_message}]
+                converse_params["system"] = _anthropic_system_param(system_message)
 
             # Use converse API for Anthropic models
             response = self.client.converse(**converse_params)
