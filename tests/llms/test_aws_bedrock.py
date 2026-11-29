@@ -402,6 +402,50 @@ class TestGenerateResponseConverse:
         _, kwargs = mock_boto3.converse.call_args
         assert "topP" not in kwargs["inferenceConfig"]
 
+    def test_standard_anthropic_system_carries_cache_point(self, mock_boto3):
+        """Anthropic Converse calls must mark the system prompt cacheable (#8071).
+
+        The extraction prompt goes out as the system message on every add();
+        the cachePoint after the system text lets Bedrock cache that prefix.
+        """
+        mock_boto3.converse.return_value = _converse_response()
+        llm = _make_llm("anthropic.claude-3-5-sonnet-20240620-v1:0", mock_boto3, temperature=0.2)
+
+        llm.generate_response(MESSAGES)
+
+        _, kwargs = mock_boto3.converse.call_args
+        assert kwargs["system"] == [
+            {"text": "You are a helpful assistant."},
+            {"cachePoint": {"type": "default"}},
+        ]
+
+    def test_with_tools_anthropic_system_carries_cache_point(self, mock_boto3):
+        """The tool-calling Converse path marks the system prompt too (#8071)."""
+        mock_boto3.converse.return_value = _converse_response()
+        llm = _make_llm("anthropic.claude-3-5-sonnet-20240620-v1:0", mock_boto3, temperature=0.2)
+
+        llm.generate_response(MESSAGES, tools=TOOLS)
+
+        _, kwargs = mock_boto3.converse.call_args
+        assert kwargs["system"] == [
+            {"text": "You are a helpful assistant."},
+            {"cachePoint": {"type": "default"}},
+        ]
+
+    def test_nova_system_has_no_cache_point(self, mock_boto3):
+        """Non-Anthropic providers must not get a cachePoint (#8071).
+
+        Nova sends the system message as a regular message; no top-level
+        `system` parameter is passed for it at all.
+        """
+        mock_boto3.converse.return_value = _converse_response()
+        llm = _make_llm("amazon.nova-3-mini-20241119-v1:0", mock_boto3, temperature=0.5)
+
+        llm.generate_response(MESSAGES)
+
+        _, kwargs = mock_boto3.converse.call_args
+        assert "system" not in kwargs
+
 
 # ---------------------------------------------------------------------------
 # MiniMax provider
