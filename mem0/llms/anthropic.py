@@ -125,11 +125,20 @@ class AnthropicLLM(LLMBase):
                 filtered_messages.append(message)
 
         params = self._get_supported_params(messages=messages, **kwargs)
+        # Mark the system prompt cacheable so Claude caches the shared prefix
+        # (e.g. the ~8.4k-token extraction prompt sent on every add()). An
+        # empty system prompt stays a plain string — no empty cached block.
+        if system_message:
+            system_param: Union[str, List[Dict[str, object]]] = [
+                {"type": "text", "text": system_message, "cache_control": {"type": "ephemeral"}}
+            ]
+        else:
+            system_param = system_message
         params.update(
             {
                 "model": self.config.model,
                 "messages": filtered_messages,
-                "system": system_message,
+                "system": system_param,
             }
         )
 
