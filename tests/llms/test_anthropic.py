@@ -216,6 +216,50 @@ def test_generate_response_returns_text_for_plain_text_response(mock_anthropic_c
     assert llm.generate_response([{"role": "user", "content": "Hi"}]) == "Hello!"
 
 
+def test_generate_response_marks_system_message_cacheable(mock_anthropic_client):
+    """System prompt must carry cache_control so Claude caches it (#8071).
+
+    The extraction prompt (~8.4k tokens) goes out as the system message on
+    every add(); without cache_control Claude pays full input price each time.
+    """
+    config = AnthropicConfig(model="claude-sonnet-4-6", api_key="test-key")
+    llm = AnthropicLLM(config)
+
+    mock_response = Mock()
+    mock_response.content = [Mock(text="Hello!")]
+    mock_anthropic_client.messages.create.return_value = mock_response
+
+    messages = [
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "Hi"},
+    ]
+    llm.generate_response(messages)
+
+    call_kwargs = mock_anthropic_client.messages.create.call_args[1]
+    assert call_kwargs["system"] == [
+        {"type": "text", "text": "You are a helpful assistant.", "cache_control": {"type": "ephemeral"}}
+    ]
+    assert call_kwargs["messages"] == [{"role": "user", "content": "Hi"}]
+
+
+def test_generate_response_keeps_empty_system_as_plain_string(mock_anthropic_client):
+    """With no system message, `system` stays the plain empty string (#8071).
+
+    No empty cached block is sent when the caller passed no system prompt.
+    """
+    config = AnthropicConfig(model="claude-opus-4-6", api_key="test-key")
+    llm = AnthropicLLM(config)
+
+    mock_response = Mock()
+    mock_response.content = [Mock(text="Hello!")]
+    mock_anthropic_client.messages.create.return_value = mock_response
+
+    llm.generate_response([{"role": "user", "content": "Hi"}])
+
+    call_kwargs = mock_anthropic_client.messages.create.call_args[1]
+    assert call_kwargs["system"] == ""
+
+
 def test_enable_sampling_parameters_respects_explicit_override(mock_anthropic_client):
     config = AnthropicConfig(
         model="claude-opus-4-6",
