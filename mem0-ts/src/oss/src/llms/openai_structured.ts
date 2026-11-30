@@ -1,10 +1,14 @@
 import OpenAI from "openai";
 import { LLM, LLMResponse } from "./base";
 import { LLMConfig, Message } from "../types";
+import { buildSamplingParams } from "./openai";
 
 export class OpenAIStructuredLLM implements LLM {
   private openai: OpenAI;
   private model: string;
+  private maxTokens?: number;
+  private temperature?: number;
+  private topP?: number;
 
   constructor(config: LLMConfig) {
     this.openai = new OpenAI({
@@ -13,8 +17,19 @@ export class OpenAIStructuredLLM implements LLM {
       ...(config.timeout != null && { timeout: config.timeout }),
     });
     this.model = config.model || "gpt-5-mini";
+    this.maxTokens = config.maxTokens;
+    this.temperature = config.temperature;
+    this.topP = config.topP;
   }
-
+  
+  private samplingParams(): Record<string, number> {
+      return buildSamplingParams(this.model, {
+          maxTokens: this.maxTokens,
+        temperature: this.temperature,
+        topP: this.topP,
+      });
+  }
+  
   async generateResponse(
     messages: Message[],
     responseFormat?: { type: string } | null,
@@ -29,6 +44,7 @@ export class OpenAIStructuredLLM implements LLM {
             : JSON.stringify(msg.content),
       })),
       model: this.model,
+      ...this.samplingParams(),
       ...(tools
         ? {
             tools: tools.map((tool) => ({
@@ -76,6 +92,7 @@ export class OpenAIStructuredLLM implements LLM {
             : JSON.stringify(msg.content),
       })),
       model: this.model,
+      ...this.samplingParams(),
     });
     const response = completion.choices[0].message;
     return {
