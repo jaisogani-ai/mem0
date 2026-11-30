@@ -1081,6 +1081,82 @@ class TestProcessMetadataFiltersMerge:
         assert result == {"status": "pending"}
 
 
+@patch('mem0.utils.factory.EmbedderFactory.create')
+@patch('mem0.utils.factory.VectorStoreFactory.create')
+@patch('mem0.utils.factory.LlmFactory.create')
+@patch('mem0.memory.storage.SQLiteManager')
+class TestProcessMetadataFiltersMergeSameOperator:
+    """Regression tests for issue #8085: the same operator repeated on one field must be preserved.
+
+    A flat operator dict cannot hold two values for one operator, so the
+    repeated condition is preserved in a top-level ``$and`` list instead of
+    silently overwriting the earlier one. ``in``/``ne`` spill identically —
+    picking a stricter bound is not a general rule for them.
+    """
+
+    def _make_memory(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        mock_embedder_factory.return_value = MagicMock()
+        mock_vector_factory.return_value = MagicMock()
+        mock_llm_factory.return_value = MagicMock()
+        mock_sqlite.return_value = MagicMock()
+        from mem0.memory.main import Memory as MemoryClass
+        return MemoryClass(MemoryConfig())
+
+    def test_and_same_operator_gt_spills_to_and(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """AND with gt repeated on one field must keep both bounds (issue #8085)."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"priority": {"gt": 5}}, {"priority": {"gt": 2}}]
+        })
+        assert result == {"priority": {"gt": 5}, "$and": [{"priority": {"gt": 2}}]}
+
+    def test_and_same_operator_three_repeats_spill_second_and_third(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """Three repeats of one operator spill the 2nd and 3rd, in order."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"priority": {"gt": 5}}, {"priority": {"gt": 2}}, {"priority": {"gt": 9}}]
+        })
+        assert result == {
+            "priority": {"gt": 5},
+            "$and": [{"priority": {"gt": 2}}, {"priority": {"gt": 9}}],
+        }
+
+    def test_and_same_operator_in_spills(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """Repeated `in` must spill, not intersect or overwrite."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"category": {"in": ["work"]}}, {"category": {"in": ["personal"]}}]
+        })
+        assert result == {"category": {"in": ["work"]}, "$and": [{"category": {"in": ["personal"]}}]}
+
+    def test_and_same_operator_ne_spills(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """Repeated `ne` must spill, not overwrite."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"category": {"ne": "work"}}, {"category": {"ne": "personal"}}]
+        })
+        assert result == {"category": {"ne": "work"}, "$and": [{"category": {"ne": "personal"}}]}
+
+    def test_and_mixed_operators_only_colliding_spills(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """Non-colliding operators merge into the flat dict; only the repeat spills."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"priority": {"gt": 5, "lt": 9}}, {"priority": {"gt": 2, "ne": 3}}]
+        })
+        assert result == {
+            "priority": {"gt": 5, "lt": 9, "ne": 3},
+            "$and": [{"priority": {"gt": 2}}],
+        }
+
+    def test_and_different_operators_still_merge_flat(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """Guard: different operators on one field still merge into a single dict (#4853)."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"priority": {"gt": 5}}, {"priority": {"lt": 9}}]
+        })
+        assert result == {"priority": {"gt": 5}, "lt": 9}
+
+
 # --- Issue #3040: reset() should clean up graph database ---
 
 @patch('mem0.utils.factory.EmbedderFactory.create')
