@@ -1378,3 +1378,60 @@ async def test_async_update_reports_not_found_when_store_finds_nothing(mocker):
         await memory._update_memory("m1", "new", {"new": [0.1, 0.2, 0.3]})
 
     memory.db.add_history.assert_not_called()
+
+
+class TestAsyncProcessMetadataFiltersMergeSameOperator:
+    """Regression tests for issue #8085 on the AsyncMemory copy of merge_filters.
+
+    AsyncMemory has its own copy of ``_process_metadata_filters``; the same
+    repeated-operator spill must apply there (maintainer scope guidance).
+    """
+
+    def test_and_same_operator_gt_spills_to_and(self, mocker):
+        memory = _build_memory_instance(mocker, AsyncMemory)
+        result = memory._process_metadata_filters(
+            {"AND": [{"priority": {"gt": 5}}, {"priority": {"gt": 2}}]}
+        )
+        assert result == {"priority": {"gt": 5}, "$and": [{"priority": {"gt": 2}}]}
+
+    def test_and_same_operator_three_repeats_spill_second_and_third(self, mocker):
+        memory = _build_memory_instance(mocker, AsyncMemory)
+        result = memory._process_metadata_filters(
+            {"AND": [{"priority": {"gt": 5}}, {"priority": {"gt": 2}}, {"priority": {"gt": 9}}]}
+        )
+        assert result == {
+            "priority": {"gt": 5},
+            "$and": [{"priority": {"gt": 2}}, {"priority": {"gt": 9}}],
+        }
+
+    def test_and_same_operator_in_spills(self, mocker):
+        memory = _build_memory_instance(mocker, AsyncMemory)
+        result = memory._process_metadata_filters(
+            {"AND": [{"category": {"in": ["work"]}}, {"category": {"in": ["personal"]}}]}
+        )
+        assert result == {"category": {"in": ["work"]}, "$and": [{"category": {"in": ["personal"]}}]}
+
+    def test_and_same_operator_ne_spills(self, mocker):
+        memory = _build_memory_instance(mocker, AsyncMemory)
+        result = memory._process_metadata_filters(
+            {"AND": [{"category": {"ne": "work"}}, {"category": {"ne": "personal"}}]}
+        )
+        assert result == {"category": {"ne": "work"}, "$and": [{"category": {"ne": "personal"}}]}
+
+    def test_and_mixed_operators_only_colliding_spills(self, mocker):
+        memory = _build_memory_instance(mocker, AsyncMemory)
+        result = memory._process_metadata_filters(
+            {"AND": [{"priority": {"gt": 5, "lt": 9}}, {"priority": {"gt": 2, "ne": 3}}]}
+        )
+        assert result == {
+            "priority": {"gt": 5, "lt": 9, "ne": 3},
+            "$and": [{"priority": {"gt": 2}}],
+        }
+
+    def test_and_different_operators_still_merge_flat(self, mocker):
+        """Guard: different operators on one field still merge into a single dict (#4853)."""
+        memory = _build_memory_instance(mocker, AsyncMemory)
+        result = memory._process_metadata_filters(
+            {"AND": [{"priority": {"gt": 5}}, {"priority": {"lt": 9}}]}
+        )
+        assert result == {"priority": {"gt": 5, "lt": 9}}
