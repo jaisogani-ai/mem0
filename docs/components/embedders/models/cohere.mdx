@@ -1,0 +1,51 @@
+---
+title: "Cohere as Embedding Provider"
+sidebarTitle: "Cohere"
+description: "Configure Cohere as an embedding provider in Mem0 with support for 1024-dimensional embedding models."
+---
+
+To use Cohere embedding models, first install the Cohere Python SDK with `pip install cohere` and set the `COHERE_API_KEY` environment variable. You can obtain the Cohere API key from the [Cohere Dashboard](https://dashboard.cohere.com/api-keys).
+
+### Usage
+
+<Note> The `embedding_model_dims` parameter for `vector_store` should be set to `1024` for the Cohere embedder. </Note>
+
+```python Python
+import os
+from mem0 import Memory
+
+os.environ["COHERE_API_KEY"] = "your_api_key"
+os.environ["OPENAI_API_KEY"] = "your_api_key" # For LLM
+
+config = {
+    "embedder": {
+        "provider": "cohere",
+        "config": {
+            "model": "embed-english-v3.0"
+        }
+    }
+}
+
+m = Memory.from_config(config)
+messages = [
+    {"role": "user", "content": "I'm planning to watch a movie tonight. Any recommendations?"},
+    {"role": "assistant", "content": "How about thriller movies? They can be quite engaging."},
+    {"role": "user", "content": "I'm not a big fan of thriller movies but I love sci-fi movies."},
+    {"role": "assistant", "content": "Got it! I'll avoid thriller recommendations and suggest sci-fi movies in the future."}
+]
+m.add(messages, user_id="john")
+```
+
+Cohere's v3 embedding models require an `input_type`. Mem0 sets it automatically from the memory operation: memories being added or updated are embedded as `search_document`, and search queries as `search_query`.
+
+### Config
+
+Here are the parameters available for configuring the Cohere embedder:
+
+| Parameter | Description | Default Value |
+| --- | --- | --- |
+| `model` | The name of the embedding model to use | `embed-english-v3.0` |
+| `embedding_dims` | Dimensions of the embedding model | `1024` |
+| `api_key` | The Cohere API key | `None` |
+
+<Note> The Cohere embedder is currently available in the Python SDK only. </Note>
