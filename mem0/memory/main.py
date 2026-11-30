@@ -1571,10 +1571,22 @@ class Memory(MemoryBase):
             return result
 
         def merge_filters(target: Dict[str, Any], source: Dict[str, Any]) -> None:
-            """Merge source into target, deep-merging nested operator dicts for the same key."""
+            """Merge source into target, deep-merging nested operator dicts for the same key.
+
+            When the same operator repeats on one field (e.g. two ``gt`` bounds in
+            an AND), a flat dict cannot hold both values, so the repeated condition
+            is preserved in a ``$and`` list instead of silently overwriting (#8085).
+            """
             for key, value in source.items():
                 if key in target and isinstance(target[key], dict) and isinstance(value, dict):
-                    target[key].update(value)
+                    colliding = [op for op in value if op in target[key]]
+                    if colliding:
+                        target.setdefault("$and", []).append({key: {op: value[op] for op in colliding}})
+                        rest = {op: v for op, v in value.items() if op not in colliding}
+                        if rest:
+                            target[key].update(rest)
+                    else:
+                        target[key].update(value)
                 else:
                     target[key] = value
 
@@ -3261,10 +3273,22 @@ class AsyncMemory(MemoryBase):
             return result
 
         def merge_filters(target: Dict[str, Any], source: Dict[str, Any]) -> None:
-            """Merge source into target, deep-merging nested operator dicts for the same key."""
+            """Merge source into target, deep-merging nested operator dicts for the same key.
+
+            When the same operator repeats on one field (e.g. two ``gt`` bounds in
+            an AND), a flat dict cannot hold both values, so the repeated condition
+            is preserved in a ``$and`` list instead of silently overwriting (#8085).
+            """
             for key, value in source.items():
                 if key in target and isinstance(target[key], dict) and isinstance(value, dict):
-                    target[key].update(value)
+                    colliding = [op for op in value if op in target[key]]
+                    if colliding:
+                        target.setdefault("$and", []).append({key: {op: value[op] for op in colliding}})
+                        rest = {op: v for op, v in value.items() if op not in colliding}
+                        if rest:
+                            target[key].update(rest)
+                    else:
+                        target[key].update(value)
                 else:
                     target[key] = value
 
