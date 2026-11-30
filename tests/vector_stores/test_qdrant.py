@@ -1,3 +1,4 @@
+import asyncio
 import os
 import tempfile
 import unittest
@@ -25,6 +26,7 @@ from qdrant_client.models import (
     SparseVectorParams,
     VectorParams,
 )
+from mem0.memory.main import AsyncMemory, Memory
 
 from mem0.vector_stores.qdrant import Qdrant
 
@@ -1042,6 +1044,108 @@ class TestQdrantEnhancedFilters(unittest.TestCase):
         self.assertIsNotNone(result.must_not)
         # Deduplicated: NOT wins, $not is skipped — exactly 1 entry
         self.assertEqual(len(result.must_not), 1)
+
+
+class TestQdrantRepeatedOperatorAndFilters(unittest.TestCase):
+    """End-to-end: repeated operators in AND must survive to Qdrant (issue #8085).
+
+    Drives Memory/AsyncMemory against a local Qdrant with a stub embedder
+    (no API keys), using the issue's own repro filters.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = Qdrant(
+            collection_name="repro_8085",
+            embedding_model_dims=3,
+            path=os.path.join(self._tmp.name, "qdrant"),
+        )
+        self.store._bm25_encoder = False
+        self.store.insert(
+            vectors=[[1.0, 0.0, 0.0]] * 5,
+            payloads=[
+                {"data": "p0", "user_id": "alice", "category": "work", "priority": 1},
+                {"data": "p1", "user_id": "alice", "category": "work", "priority": 6},
+                {"data": "p2", "user_id": "alice", "category": "personal", "priority": 3},
+                {"data": "p3", "user_id": "alice", "category": "personal", "priority": 8},
+                {"data": "p4", "user_id": "alice", "category": "archived", "priority": 4},
+            ],
+            ids=[0, 1, 2, 3, 4],
+        )
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _make_memory(self, cls):
+        class StubEmbedder:
+            def embed(self, text, memory_action):
+                return [1.0, 0.0, 0.0]
+
+        m = cls.__new__(cls)
+        m.vector_store, m.embedding_model = self.store, StubEmbedder()
+        m.api_version, m.reranker = "v1.1", None
+        return m
+
+    def _search_ids(self, memory, filters):
+        with (
+            patch("mem0.memory.main.capture_event"),
+            patch("mem0.memory.main.lemmatize_for_bm25", side_effect=lambda t: t),
+            patch("mem0.memory.main.extract_entities", return_value=[]),
+            patch("mem0.memory.main.display_first_run_notice"),
+        ):
+            results = memory.search("memory", filters=filters, threshold=0.0)["results"]
+        return sorted(int(r["id"]) for r in results)
+
+    async def _asearch_ids(self, memory, filters):
+        with (
+            patch("mem0.memory.main.capture_event"),
+            patch("mem0.memory.main.lemmatize_for_bm25", side_effect=lambda t: t),
+            patch("mem0.memory.main.extract_entities", return_value=[]),
+            patch("mem0.memory.main.display_first_run_notice"),
+        ):
+            results = (await memory.search("memory", filters=filters, threshold=0.0))["results"]
+        return sorted(int(r["id"]) for r in results)
+
+    def test_gt_repeat_keeps_both_bounds(self):
+        memory = self._make_memory(Memory)
+        filters = {"user_id": "alice", "AND": [{"priority": {"gt": 5}}, {"priority": {"gt": 2}}]}
+        # priority > 5 AND > 2 -> priorities 6 and 8 (ids 1 and 3)
+        self.assertEqual(self._search_ids(memory, filters), [1, 3])
+
+    def test_lt_repeat_keeps_both_bounds(self):
+        memory = self._make_memory(Memory)
+        filters = {"user_id": "alice", "AND": [{"priority": {"lt": 3}}, {"priority": {"lt": 9}}]}
+        self.assertEqual(self._search_ids(memory, filters), [0])
+
+    def test_in_repeat_matches_neither(self):
+        memory = self._make_memory(Memory)
+        filters = {
+            "user_id": "alice",
+            "AND": [{"category": {"in": ["work"]}}, {"category": {"in": ["personal"]}}],
+        }
+        self.assertEqual(self._search_ids(memory, filters), [])
+
+    def test_ne_repeat_keeps_both_exclusions(self):
+        memory = self._make_memory(Memory)
+        filters = {
+            "user_id": "alice",
+            "AND": [{"category": {"ne": "work"}}, {"category": {"ne": "personal"}}],
+        }
+        self.assertEqual(self._search_ids(memory, filters), [4])
+
+    def test_async_gt_repeat_keeps_both_bounds(self):
+        memory = self._make_memory(AsyncMemory)
+        filters = {"user_id": "alice", "AND": [{"priority": {"gt": 5}}, {"priority": {"gt": 2}}]}
+        # priority > 5 AND > 2 -> priorities 6 and 8 (ids 1 and 3)
+        self.assertEqual(asyncio.run(self._asearch_ids(memory, filters)), [1, 3])
+
+    def test_async_ne_repeat_keeps_both_exclusions(self):
+        memory = self._make_memory(AsyncMemory)
+        filters = {
+            "user_id": "alice",
+            "AND": [{"category": {"ne": "work"}}, {"category": {"ne": "personal"}}],
+        }
+        self.assertEqual(asyncio.run(self._asearch_ids(memory, filters)), [4])
 
 
 class TestQdrantDatetimeRangeFilters(unittest.TestCase):
