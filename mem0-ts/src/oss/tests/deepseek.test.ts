@@ -121,4 +121,32 @@ describe("DeepSeekLLM (unit)", () => {
       llm.generateChat([{ role: "user", content: "Hi" }]),
     ).rejects.toThrow("DeepSeek LLM failed: Timeout");
   });
+  it("generateResponse() sends the inherited sampling params (#8089)", async () => {
+    mockCreate.mockResolvedValueOnce({
+      choices: [
+        {
+          message: {
+            content: "Hello, world!",
+            role: "assistant",
+            tool_calls: null,
+          },
+        },
+      ],
+    });
+
+    const llm = new DeepSeekLLM({
+      apiKey: "test-key",
+      maxTokens: 50,
+      temperature: 0,
+      topP: 0.9,
+    });
+    await llm.generateResponse([{ role: "user", content: "Hi" }]);
+
+    expect(mockCreate.mock.calls[0][0]).toMatchObject({
+      max_tokens: 50,
+      temperature: 0,
+      top_p: 0.9,
+    });
+  });
+
 });
