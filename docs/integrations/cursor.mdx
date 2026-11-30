@@ -77,14 +77,15 @@ Add the following to your `.cursor/mcp.json`:
 {
   "mcpServers": {
     "mem0": {
-      "url": "https://mcp.mem0.ai/mcp/",
-      "headers": {
-        "Authorization": "Token ${env:MEM0_API_KEY}"
-      }
+      "type": "http",
+      "url": "https://mcp.mem0.ai/mcp/"
     }
   }
 }
 ```
+<Note>
+  The config intentionally carries no `Authorization` header: with a static header present, Cursor treats the server as credential-configured and never offers sign-in. The first time you use a Mem0 tool, Cursor opens a browser window to authorize access to your Mem0 account instead.
+</Note>
 
 <Info icon="check">
   Start a new Cursor session and ask: *"List my mem0 entities"* or *"Search my memories for hello"*. If the `mem0` tools appear and respond, you're all set.
